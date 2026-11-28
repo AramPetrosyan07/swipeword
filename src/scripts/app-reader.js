@@ -260,8 +260,8 @@ __appMixinReader['_renderPdfTabs'] = function() {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this._pdfCloseGroupMenus();
     });
-    document.addEventListener('dragend', () => { this._pdfDragTab = null; });
-    document.addEventListener('drop', () => { this._pdfDragTab = null; });
+    document.addEventListener('dragend', () => { this._pdfDragTab = null; this._pdfDragGroup = null; });
+    document.addEventListener('drop', () => { this._pdfDragTab = null; this._pdfDragGroup = null; });
   }
   strip.innerHTML = '';
   const tabs = this._pdfTabs;
@@ -324,6 +324,12 @@ __appMixinReader['_makePdfTabChip'] = function(tab, index, inGroup) {
   });
   el.addEventListener('dragend', () => { this._pdfDragTab = null; });
   el.addEventListener('dragover', (e) => {
+    if (this._pdfDragGroup !== null && this._pdfDragGroup !== undefined) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      el.classList.add('pdf-dnd-target');
+      return;
+    }
     if (this._pdfDragTab === null || this._pdfDragTab === undefined || this._pdfDragTab === index) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -334,6 +340,14 @@ __appMixinReader['_makePdfTabChip'] = function(tab, index, inGroup) {
     e.preventDefault();
     e.stopPropagation();
     el.classList.remove('pdf-dnd-target');
+    const dragGid = this._pdfDragGroup;
+    if (dragGid !== null && dragGid !== undefined) {
+      this._pdfDragGroup = null;
+      this._pdfMoveGroupTo(dragGid, index);
+      this._pdfPersistOpenTabs();
+      this._renderPdfTabs();
+      return;
+    }
     this._pdfHandleTabDrop(index);
   });
   this._pdfBindThumb(tab, img);
@@ -347,14 +361,13 @@ __appMixinReader['_renderSinglePdfTab'] = function(strip, tab, index) {
 __appMixinReader['_renderGroupPill'] = function(strip, gid, memberIdxs) {
   const group = this._pdfGetGroup(gid);
   if (!group) return;
-  const from = memberIdxs[0];
-  const to = memberIdxs[memberIdxs.length - 1] + 1;
   const hasActive = memberIdxs.indexOf(this._pdfActiveTab) !== -1;
   const pill = document.createElement('div');
   pill.className = 'pdf-tab-group-pill' + (hasActive ? ' active' : '');
   pill.style.setProperty('--group-color', group.color);
   pill.style.background = group.color + '2b';
   pill.title = group.name + ' — click to open, right-click for options';
+  pill.dataset.groupId = gid;
 
   const chevron = document.createElement('span');
   chevron.className = 'pdf-tab-group-chevron';
@@ -375,6 +388,7 @@ __appMixinReader['_renderGroupPill'] = function(strip, gid, memberIdxs) {
   // click pill -> toggle dropdown; rename only via right-click menu
   const startRename = () => {
     this._pdfCloseGroupMenus();
+    pill.setAttribute('draggable', 'false');
     const input = document.createElement('input');
     input.className = 'pdf-tab-group-rename';
     input.value = group.name;
@@ -410,8 +424,9 @@ __appMixinReader['_renderGroupPill'] = function(strip, gid, memberIdxs) {
     const dd = document.createElement('div');
     dd.className = 'pdf-tab-group-dropdown';
     dd.style.setProperty('--group-color', group.color);
-    for (let k = from; k < to; k++) {
+    for (const k of memberIdxs) {
       const tab = this._pdfTabs[k];
+      if (!tab) continue;
       const row = document.createElement('div');
       row.className = 'pdf-tab-group-item' + (k === this._pdfActiveTab ? ' active' : '');
       const thumb = document.createElement('span');
@@ -428,6 +443,18 @@ __appMixinReader['_renderGroupPill'] = function(strip, gid, memberIdxs) {
       label.className = 'pdf-tab-name';
       label.textContent = tab.name;
       label.title = tab.name;
+      const ungroup = document.createElement('button');
+      ungroup.className = 'pdf-tab-close';
+      ungroup.textContent = '\u21e5';
+      ungroup.title = 'Remove from group';
+      ungroup.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const t = this._pdfTabs[k];
+        if (t) t.groupId = null;
+        this._pdfCleanupGroups();
+        this._pdfPersistOpenTabs();
+        this._renderPdfTabs();
+      });
       const close = document.createElement('button');
       close.className = 'pdf-tab-close';
       close.textContent = '\u00d7';
@@ -439,6 +466,7 @@ __appMixinReader['_renderGroupPill'] = function(strip, gid, memberIdxs) {
       });
       row.appendChild(thumb);
       row.appendChild(label);
+      row.appendChild(ungroup);
       row.appendChild(close);
       row.addEventListener('click', () => {
         this._pdfCloseGroupMenus();
@@ -453,12 +481,33 @@ __appMixinReader['_renderGroupPill'] = function(strip, gid, memberIdxs) {
           ev.dataTransfer.setData('text/plain', String(k));
           ev.dataTransfer.effectAllowed = 'move';
         } catch (err) {}
-        // close the menu so drop targets are visible (drag already captured)
-        setTimeout(() => {
-          if (this._pdfDragTab === k) this._pdfCloseGroupMenus();
-        }, 50);
       });
       row.addEventListener('dragend', () => { this._pdfDragTab = null; });
+      // reorder within the group, or accept a tab dragged from the strip
+      row.addEventListener('dragover', (ev) => {
+        if (this._pdfDragTab === null || this._pdfDragTab === undefined || this._pdfDragTab === k) return;
+        ev.preventDefault();
+        ev.dataTransfer.dropEffect = 'move';
+        row.classList.add('pdf-dnd-target');
+      });
+      row.addEventListener('dragleave', () => row.classList.remove('pdf-dnd-target'));
+      row.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        row.classList.remove('pdf-dnd-target');
+        const src = this._pdfDragTab;
+        this._pdfDragTab = null;
+        if (src === null || src === undefined || src === k) return;
+        const srcTab = this._pdfTabs[src];
+        if (!srcTab) return;
+        if (srcTab.groupId !== gid) srcTab.groupId = gid;
+        this._pdfMoveTabBefore(src, k);
+        this._pdfCleanupGroups();
+        this._pdfNormalizeGroups();
+        this._pdfPersistOpenTabs();
+        this._renderPdfTabs();
+        this._pdfReopenGroupDropdown(gid);
+      });
       this._pdfBindThumb(tab, img);
       dd.appendChild(row);
     }
@@ -529,9 +578,19 @@ __appMixinReader['_renderGroupPill'] = function(strip, gid, memberIdxs) {
     menu.style.top = (r.bottom + 6) + 'px';
   });
 
-  // DnD: dropping a dragged tab onto the pill adds it to the group
-  pill.setAttribute('draggable', 'false');
+  // DnD: dragging the pill moves the whole group in the strip;
+  // dropping a dragged tab onto the pill adds it to the group
+  pill.setAttribute('draggable', 'true');
+  pill.addEventListener('dragstart', (e) => {
+    this._pdfDragGroup = gid;
+    try {
+      e.dataTransfer.setData('text/plain', 'group:' + gid);
+      e.dataTransfer.effectAllowed = 'move';
+    } catch (err) {}
+  });
+  pill.addEventListener('dragend', () => { this._pdfDragGroup = null; });
   pill.addEventListener('dragover', (e) => {
+    if (this._pdfDragGroup) return;
     if (this._pdfDragTab === null || this._pdfDragTab === undefined) return;
     const dragged = this._pdfTabs[this._pdfDragTab];
     if (!dragged || dragged.groupId === gid) return;
@@ -1130,6 +1189,7 @@ __appMixinReader['_pdfCleanupGroups'] = function() {
       groups.splice(groups.indexOf(g), 1);
     }
   }
+  this._pdfNormalizeGroups();
 };
 
 __appMixinReader['_pdfHandleTabDrop'] = function(targetIdx) {
@@ -1140,14 +1200,18 @@ __appMixinReader['_pdfHandleTabDrop'] = function(targetIdx) {
   const dstTab = this._pdfTabs[targetIdx];
   if (!srcTab || !dstTab) return;
   if (srcTab.groupId && srcTab.groupId === dstTab.groupId) return;
-  if (dstTab.groupId) {
+  if (dstTab.groupId && srcTab.groupId !== dstTab.groupId) {
     srcTab.groupId = dstTab.groupId;
+  } else if (srcTab.groupId) {
+    // group member dropped on an ungrouped tab: leave the group, land there
+    srcTab.groupId = null;
+    this._pdfMoveTabBefore(this._pdfTabs.indexOf(srcTab), targetIdx);
   } else {
-    const g = this._pdfCreateGroupObj(dstTab.name);
-    dstTab.groupId = g.id;
-    srcTab.groupId = g.id;
+    // plain reorder in the strip
+    this._pdfMoveTabBefore(src, targetIdx);
   }
   this._pdfCleanupGroups();
+  this._pdfNormalizeGroups();
   this._pdfPersistOpenTabs();
   this._renderPdfTabs();
 };
@@ -1160,8 +1224,64 @@ __appMixinReader['_pdfHandleGroupDrop'] = function(gid) {
   if (!tab || tab.groupId === gid) return;
   tab.groupId = gid;
   this._pdfCleanupGroups();
+  this._pdfNormalizeGroups();
   this._pdfPersistOpenTabs();
   this._renderPdfTabs();
+};
+
+// Move a tab so it sits directly before the given target tab
+__appMixinReader['_pdfMoveTabBefore'] = function(srcIdx, dstIdx) {
+  const tabs = this._pdfTabs;
+  if (srcIdx < 0 || srcIdx >= tabs.length) return;
+  const dstTab = tabs[dstIdx];
+  if (!dstTab || dstTab === tabs[srcIdx]) return;
+  const activeObj = tabs[this._pdfActiveTab];
+  const moved = tabs.splice(srcIdx, 1)[0];
+  const at = Math.max(0, tabs.indexOf(dstTab));
+  tabs.splice(at, 0, moved);
+  if (activeObj) this._pdfActiveTab = tabs.indexOf(activeObj);
+};
+
+// Move a whole group block so it sits directly before the given tab
+__appMixinReader['_pdfMoveGroupTo'] = function(gid, dstIdx) {
+  const tabs = this._pdfTabs;
+  const dstTab = tabs[dstIdx];
+  if (!dstTab || dstTab.groupId === gid) return;
+  const members = tabs.filter((t) => t.groupId === gid);
+  if (!members.length) return;
+  const activeObj = tabs[this._pdfActiveTab];
+  members.forEach((m) => { tabs.splice(tabs.indexOf(m), 1); });
+  const at = Math.max(0, tabs.indexOf(dstTab));
+  tabs.splice(at, 0, ...members);
+  if (activeObj) this._pdfActiveTab = tabs.indexOf(activeObj);
+};
+
+// Keep each group's members contiguous in the strip (anchored at the first member)
+__appMixinReader['_pdfNormalizeGroups'] = function() {
+  const tabs = this._pdfTabs;
+  if (!tabs.length) return;
+  const activeObj = tabs[this._pdfActiveTab];
+  const seen = new Set();
+  const result = [];
+  for (const t of tabs) {
+    if (t.groupId && this._pdfGetGroup(t.groupId)) {
+      if (seen.has(t.groupId)) continue;
+      seen.add(t.groupId);
+      tabs.forEach((x) => { if (x.groupId === t.groupId) result.push(x); });
+    } else {
+      result.push(t);
+    }
+  }
+  if (result.length !== tabs.length) return;
+  if (!result.some((t, i) => t !== tabs[i])) return;
+  tabs.length = 0;
+  result.forEach((t) => tabs.push(t));
+  if (activeObj) this._pdfActiveTab = tabs.indexOf(activeObj);
+};
+
+__appMixinReader['_pdfReopenGroupDropdown'] = function(gid) {
+  const pill = document.querySelector('.pdf-tab-group-pill[data-group-id="' + gid + '"]');
+  if (pill) pill.click();
 };
 
 __appMixinReader['_pdfUngroupTabs'] = function(gid) {
