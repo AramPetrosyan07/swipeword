@@ -316,6 +316,55 @@ __appMixinReader['_makePdfTabChip'] = function(tab, index, inGroup) {
   el.addEventListener('click', () => {
     if (index !== this._pdfActiveTab) this._showPdfTab(index);
   });
+  // right-click: add this tab to a new or existing group
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    this._pdfCloseGroupMenus();
+    const menu = document.createElement('div');
+    menu.className = 'pdf-tab-group-menu';
+    const apply = (gid) => {
+      tab.groupId = gid;
+      this._pdfCleanupGroups();
+      this._pdfPersistOpenTabs();
+      this._renderPdfTabs();
+    };
+    const newItem = document.createElement('div');
+    newItem.className = 'pdf-tab-group-menu-item';
+    newItem.textContent = 'Add to new group';
+    newItem.addEventListener('click', () => {
+      this._pdfCloseGroupMenus();
+      const g = this._pdfCreateGroupObj();
+      apply(g.id);
+    });
+    menu.appendChild(newItem);
+    const groups = this._pdfEnsureGroups().filter((g) => g.id !== tab.groupId);
+    if (groups.length) {
+      const label = document.createElement('div');
+      label.className = 'pdf-tab-group-menu-label';
+      label.textContent = 'Add to group';
+      menu.appendChild(label);
+      groups.forEach((g) => {
+        const item = document.createElement('div');
+        item.className = 'pdf-tab-group-menu-item with-dot';
+        const dot = document.createElement('span');
+        dot.className = 'pdf-tab-group-color-dot';
+        dot.style.background = g.color;
+        const nm = document.createElement('span');
+        nm.textContent = g.name;
+        item.appendChild(dot);
+        item.appendChild(nm);
+        item.addEventListener('click', () => {
+          this._pdfCloseGroupMenus();
+          apply(g.id);
+        });
+        menu.appendChild(item);
+      });
+    }
+    document.body.appendChild(menu);
+    menu.style.left = Math.max(4, Math.min(e.clientX, window.innerWidth - 190)) + 'px';
+    menu.style.top = Math.max(4, Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+  });
   el.setAttribute('draggable', 'true');
   el.addEventListener('dragstart', (e) => {
     this._pdfDragTab = index;
@@ -348,7 +397,7 @@ __appMixinReader['_makePdfTabChip'] = function(tab, index, inGroup) {
       this._renderPdfTabs();
       return;
     }
-    this._pdfHandleTabDrop(index);
+    this._pdfHandleTabDrop(index, e.shiftKey);
   });
   this._pdfBindThumb(tab, img);
   return el;
@@ -1179,12 +1228,12 @@ __appMixinReader['_pdfCreateGroupObj'] = function(name) {
   return g;
 };
 
-// Remove groups left with fewer than 2 members (member becomes a normal tab)
+// Remove groups left with no members
 __appMixinReader['_pdfCleanupGroups'] = function() {
   const groups = this._pdfEnsureGroups();
   for (const g of groups.slice()) {
     const members = this._pdfTabs.filter((t) => t.groupId === g.id);
-    if (members.length <= 1) {
+    if (members.length === 0) {
       members.forEach((t) => { t.groupId = null; });
       groups.splice(groups.indexOf(g), 1);
     }
@@ -1192,7 +1241,7 @@ __appMixinReader['_pdfCleanupGroups'] = function() {
   this._pdfNormalizeGroups();
 };
 
-__appMixinReader['_pdfHandleTabDrop'] = function(targetIdx) {
+__appMixinReader['_pdfHandleTabDrop'] = function(targetIdx, reorder) {
   const src = this._pdfDragTab;
   this._pdfDragTab = null;
   if (src === null || src === undefined || src === targetIdx) return;
@@ -1206,9 +1255,14 @@ __appMixinReader['_pdfHandleTabDrop'] = function(targetIdx) {
     // group member dropped on an ungrouped tab: leave the group, land there
     srcTab.groupId = null;
     this._pdfMoveTabBefore(this._pdfTabs.indexOf(srcTab), targetIdx);
-  } else {
-    // plain reorder in the strip
+  } else if (reorder) {
+    // Shift+drop: plain reorder in the strip
     this._pdfMoveTabBefore(src, targetIdx);
+  } else {
+    // two ungrouped tabs: bundle them into a new group
+    const g = this._pdfCreateGroupObj();
+    srcTab.groupId = g.id;
+    dstTab.groupId = g.id;
   }
   this._pdfCleanupGroups();
   this._pdfNormalizeGroups();

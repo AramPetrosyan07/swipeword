@@ -5311,6 +5311,27 @@ body.theme-dark .read-url-input:focus {
   color: #e05561;
 }
 
+.pdf-tab-group-menu-label {
+  padding: 4px 10px 2px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted, #888);
+  cursor: default;
+}
+
+.pdf-tab-group-menu-item.with-dot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pdf-tab-group-menu-item.with-dot .pdf-tab-group-color-dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+
 .pdf-tab-group-menu-colors {
   display: flex;
   align-items: center;
