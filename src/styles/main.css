@@ -5363,6 +5363,27 @@ body.theme-dark .read-url-input:focus {
   outline-offset: -2px;
 }
 
+/* tab reorder: insertion-point indicator (left/right half) */
+.pdf-tab.pdf-dnd-target-left,
+.pdf-tab.pdf-dnd-target-right {
+  outline: none;
+  position: relative;
+}
+.pdf-tab.pdf-dnd-target-left::before,
+.pdf-tab.pdf-dnd-target-right::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--primary);
+  z-index: 2;
+  pointer-events: none;
+}
+.pdf-tab.pdf-dnd-target-left::before { left: -3px; }
+.pdf-tab.pdf-dnd-target-right::after { right: -3px; }
+
 .pdf-tabs-strip.pdf-dnd-ungroup {
   outline: 2px dashed var(--border);
   outline-offset: -4px;

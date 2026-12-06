@@ -260,8 +260,8 @@ __appMixinReader['_renderPdfTabs'] = function() {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this._pdfCloseGroupMenus();
     });
-    document.addEventListener('dragend', () => { this._pdfDragTab = null; this._pdfDragGroup = null; });
-    document.addEventListener('drop', () => { this._pdfDragTab = null; this._pdfDragGroup = null; });
+    document.addEventListener('dragend', () => { this._pdfDragTab = null; this._pdfDragGroup = null; this._pdfDropSide = null; });
+    document.addEventListener('drop', () => { this._pdfDragTab = null; this._pdfDragGroup = null; this._pdfDropSide = null; });
   }
   strip.innerHTML = '';
   const tabs = this._pdfTabs;
@@ -372,19 +372,43 @@ __appMixinReader['_makePdfTabChip'] = function(tab, index, inGroup) {
     e.dataTransfer.effectAllowed = 'move';
   });
   el.addEventListener('dragend', () => { this._pdfDragTab = null; });
+  const setDropSide = (e) => {
+    const r = el.getBoundingClientRect();
+    const after = e.clientX > r.left + r.width / 2;
+    this._pdfDropSide = after ? 'after' : 'before';
+    el.classList.toggle('pdf-dnd-target-right', after);
+    el.classList.toggle('pdf-dnd-target-left', !after);
+  };
+  const clearDropSide = () => {
+    this._pdfDropSide = null;
+    el.classList.remove('pdf-dnd-target-left', 'pdf-dnd-target-right');
+  };
   el.addEventListener('dragover', (e) => {
     if (this._pdfDragGroup !== null && this._pdfDragGroup !== undefined) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       el.classList.add('pdf-dnd-target');
+      clearDropSide();
       return;
     }
     if (this._pdfDragTab === null || this._pdfDragTab === undefined || this._pdfDragTab === index) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    el.classList.add('pdf-dnd-target');
+    // Shift over two ungrouped tabs = grouping mode: show the dashed outline instead of the edge marker
+    const srcTab = this._pdfTabs[this._pdfDragTab];
+    if (e.shiftKey && srcTab && !srcTab.groupId && !tab.groupId) {
+      el.classList.add('pdf-dnd-target');
+      el.classList.remove('pdf-dnd-target-left', 'pdf-dnd-target-right');
+      this._pdfDropSide = null;
+      return;
+    }
+    el.classList.remove('pdf-dnd-target');
+    setDropSide(e);
   });
-  el.addEventListener('dragleave', () => el.classList.remove('pdf-dnd-target'));
+  el.addEventListener('dragleave', (e) => {
+    el.classList.remove('pdf-dnd-target');
+    clearDropSide();
+  });
   el.addEventListener('drop', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -392,12 +416,16 @@ __appMixinReader['_makePdfTabChip'] = function(tab, index, inGroup) {
     const dragGid = this._pdfDragGroup;
     if (dragGid !== null && dragGid !== undefined) {
       this._pdfDragGroup = null;
+      clearDropSide();
       this._pdfMoveGroupTo(dragGid, index);
       this._pdfPersistOpenTabs();
       this._renderPdfTabs();
       return;
     }
-    this._pdfHandleTabDrop(index, e.shiftKey);
+    const side = this._pdfDropSide;
+    const shift = e.shiftKey;
+    clearDropSide();
+    this._pdfHandleTabDrop(index, side, shift);
   });
   this._pdfBindThumb(tab, img);
   return el;
@@ -550,7 +578,7 @@ __appMixinReader['_renderGroupPill'] = function(strip, gid, memberIdxs) {
         const srcTab = this._pdfTabs[src];
         if (!srcTab) return;
         if (srcTab.groupId !== gid) srcTab.groupId = gid;
-        this._pdfMoveTabBefore(src, k);
+        this._pdfMoveTab(src, k, false);
         this._pdfCleanupGroups();
         this._pdfNormalizeGroups();
         this._pdfPersistOpenTabs();
@@ -1241,28 +1269,33 @@ __appMixinReader['_pdfCleanupGroups'] = function() {
   this._pdfNormalizeGroups();
 };
 
-__appMixinReader['_pdfHandleTabDrop'] = function(targetIdx, reorder) {
+__appMixinReader['_pdfHandleTabDrop'] = function(targetIdx, side, shiftKey) {
   const src = this._pdfDragTab;
   this._pdfDragTab = null;
   if (src === null || src === undefined || src === targetIdx) return;
   const srcTab = this._pdfTabs[src];
   const dstTab = this._pdfTabs[targetIdx];
   if (!srcTab || !dstTab) return;
-  if (srcTab.groupId && srcTab.groupId === dstTab.groupId) return;
-  if (dstTab.groupId && srcTab.groupId !== dstTab.groupId) {
+  const after = side === 'after';
+  if (srcTab.groupId && srcTab.groupId === dstTab.groupId) {
+    // same group: plain reorder, group stays contiguous
+    this._pdfMoveTab(src, targetIdx, after);
+  } else if (dstTab.groupId && srcTab.groupId !== dstTab.groupId) {
     srcTab.groupId = dstTab.groupId;
+    this._pdfMoveTab(src, targetIdx, after);
   } else if (srcTab.groupId) {
     // group member dropped on an ungrouped tab: leave the group, land there
     srcTab.groupId = null;
-    this._pdfMoveTabBefore(this._pdfTabs.indexOf(srcTab), targetIdx);
-  } else if (reorder) {
-    // Shift+drop: plain reorder in the strip
-    this._pdfMoveTabBefore(src, targetIdx);
-  } else {
-    // two ungrouped tabs: bundle them into a new group
+    this._pdfMoveTab(this._pdfTabs.indexOf(srcTab), targetIdx, after);
+  } else if (shiftKey) {
+    // Shift+drop: two ungrouped tabs bundle into a new group
     const g = this._pdfCreateGroupObj();
     srcTab.groupId = g.id;
     dstTab.groupId = g.id;
+    this._pdfMoveTab(src, targetIdx, after);
+  } else {
+    // plain drop: plain reorder in the strip
+    this._pdfMoveTab(src, targetIdx, after);
   }
   this._pdfCleanupGroups();
   this._pdfNormalizeGroups();
@@ -1283,15 +1316,16 @@ __appMixinReader['_pdfHandleGroupDrop'] = function(gid) {
   this._renderPdfTabs();
 };
 
-// Move a tab so it sits directly before the given target tab
-__appMixinReader['_pdfMoveTabBefore'] = function(srcIdx, dstIdx) {
+// Move a tab so it sits directly before (or after) the given target tab
+__appMixinReader['_pdfMoveTab'] = function(srcIdx, dstIdx, after) {
   const tabs = this._pdfTabs;
   if (srcIdx < 0 || srcIdx >= tabs.length) return;
   const dstTab = tabs[dstIdx];
   if (!dstTab || dstTab === tabs[srcIdx]) return;
   const activeObj = tabs[this._pdfActiveTab];
   const moved = tabs.splice(srcIdx, 1)[0];
-  const at = Math.max(0, tabs.indexOf(dstTab));
+  let at = tabs.indexOf(dstTab) + (after ? 1 : 0);
+  at = Math.max(0, Math.min(at, tabs.length));
   tabs.splice(at, 0, moved);
   if (activeObj) this._pdfActiveTab = tabs.indexOf(activeObj);
 };
